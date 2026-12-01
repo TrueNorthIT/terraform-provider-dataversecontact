@@ -2,6 +2,7 @@ package client
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 )
 
@@ -18,8 +19,9 @@ import (
 // leaves it out, so the API uses emailaddress1. contactFilters are extra OData
 // conditions a contact must meet to sign in — empty leaves them out.
 // inviteURL and inviteBatchURL are the portal pages an invite's link and an
-// invite batch's link open — empty leaves each out.
-func (c *Client) PublishDefaults(ctx context.Context, scope string, permissions map[string][]string, allowSelfRegister bool, companyModel *CompanyModel, join *JoinConfig, contactEmailColumn string, contactFilters []string, inviteURL string, inviteBatchURL string) (*PublishDefaultsResponse, error) {
+// invite batch's link open — empty leaves each out. events is the scope's
+// portal events as a JSON object — nil leaves them out.
+func (c *Client) PublishDefaults(ctx context.Context, scope string, permissions map[string][]string, allowSelfRegister bool, companyModel *CompanyModel, join *JoinConfig, contactEmailColumn string, contactFilters []string, inviteURL string, inviteBatchURL string, events json.RawMessage) (*PublishDefaultsResponse, error) {
 	url := c.adminURL(scope, "table-manager/defaults")
 	if permissions == nil {
 		permissions = map[string][]string{}
@@ -33,6 +35,7 @@ func (c *Client) PublishDefaults(ctx context.Context, scope string, permissions 
 		ContactFilters:     contactFilters,
 		InviteURL:          inviteURL,
 		InviteBatchURL:     inviteBatchURL,
+		Events:             events,
 	}
 	var resp PublishDefaultsResponse
 	if err := c.doJSON(ctx, "PUT", scope, url, body, &resp); err != nil {
