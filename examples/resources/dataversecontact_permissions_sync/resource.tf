@@ -67,6 +67,26 @@ resource "dataversecontact_permissions_sync" "default" {
   #
   #   invite_url       = "https://portal.example.gov.uk/invite#token={token}"
   #   invite_batch_url = "https://portal.example.gov.uk/invite#batch={token}"
+  #
+  # To write to Dataverse when people sign in (portal events): mark a contact
+  # as a portal user the first time, and keep one row per person with their
+  # External ID, updated on each visit. The tables and columns are yours, in
+  # your own solution; the API checks them before saving.
+  #
+  #   events_json = jsonencode({
+  #     firstSignIn = {
+  #       setColumns = { new_portaluser = true, new_portalfirstsignin = "{now}" }
+  #     }
+  #     visit = {
+  #       atMostEvery = "8h"
+  #       upsertRow = {
+  #         table    = "new_portalidentity"
+  #         key      = ["new_externalid", "new_contact"]
+  #         columns  = { new_externalid = "{externalId}", new_contact = "{contact}", new_lastseen = "{now}" }
+  #         onCreate = { new_firstseen = "{now}" }
+  #       }
+  #     }
+  #   })
 }
 
 output "permission_count" {
