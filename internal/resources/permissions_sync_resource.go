@@ -2,6 +2,7 @@ package resources
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"regexp"
 
@@ -39,6 +40,7 @@ type PermissionsSyncResourceModel struct {
 	ContactFilters     types.List         `tfsdk:"contact_filters"`
 	InviteURL          types.String       `tfsdk:"invite_url"`
 	InviteBatchURL     types.String       `tfsdk:"invite_batch_url"`
+	EventsJSON         types.String       `tfsdk:"events_json"`
 	PermissionCount    types.Int64        `tfsdk:"permission_count"`
 }
 
@@ -258,6 +260,25 @@ func (r *PermissionsSyncResource) Schema(_ context.Context, _ resource.SchemaReq
 					),
 				},
 			},
+			"events_json": schema.StringAttribute{
+				Description: "What the API writes to Dataverse when something happens to a person that only it sees " +
+					"(portal events), as a JSON object, usually jsonencode({...}). Keyed by event: firstSignIn, visit " +
+					"(at most once per atMostEvery, default \"8h\"), registered, joinedCompany (self-registration under " +
+					"a company) and signInRefused (a deactivated or not-enabled contact turned away). Each event takes " +
+					"setColumns (on the contact), setAccountColumns (on the company), createRow ({ table, columns }: a " +
+					"row each time) and upsertRow ({ table, key, columns, onCreate }: a row found by key, created the " +
+					"first time; no alternate key needed). Values are literals or the event's own: \"{now}\", " +
+					"\"{contact}\", \"{account}\", \"{email}\", \"{externalId}\", \"{issuer}\", \"{scope}\", " +
+					"\"{channel}\", \"{event}\", \"{reason}\", \"{correlationId}\". The API checks the tables and " +
+					"columns against the scope's Dataverse before saving, so one that doesn't exist or doesn't take " +
+					"its value fails the apply, and so does any column that decides who signs in; its warnings show " +
+					"on the apply. Omit to write nothing. Published as `events` in the scope's defaults.json. Needs " +
+					"Contact API 1.64.0 or later.",
+				Optional: true,
+				Validators: []validator.String{
+					ValidJSONObject(),
+				},
+			},
 			"permission_count": schema.Int64Attribute{
 				Description: "The number of routes with published baseline permissions.",
 				Computed:    true,
@@ -353,6 +374,11 @@ func (r *PermissionsSyncResource) publish(ctx context.Context, plan *Permissions
 			return
 		}
 	}
+	events, err := buildEvents(plan.EventsJSON)
+	if err != nil {
+		resp.AddError("Invalid events_json", err.Error())
+		return
+	}
 
 	tflog.Info(ctx, "Publishing scope default permissions", map[string]interface{}{
 		"scope":                scope,
@@ -364,24 +390,51 @@ func (r *PermissionsSyncResource) publish(ctx context.Context, plan *Permissions
 		"contact_filters":      len(contactFilters),
 		"invite_url":           plan.InviteURL.ValueString() != "",
 		"invite_batch_url":     plan.InviteBatchURL.ValueString() != "",
+		"events":               events != nil,
 	})
 
-	if _, err := r.client.PublishDefaults(ctx, scope, permissions, allowSelfRegister, companyModel, join, contactEmailColumn, contactFilters, plan.InviteURL.ValueString(), plan.InviteBatchURL.ValueString()); err != nil {
+	published, err := r.client.PublishDefaults(ctx, scope, permissions, allowSelfRegister, companyModel, join, contactEmailColumn, contactFilters, plan.InviteURL.ValueString(), plan.InviteBatchURL.ValueString(), events)
+	if err != nil {
 		resp.AddError("Failed to publish permissions", err.Error())
 		return
+	}
+	if published != nil {
+		for _, warning := range published.Warnings {
+			resp.AddWarning("Contact API warning", warning)
+		}
 	}
 
 	plan.ID = types.StringValue(scope)
 	plan.PermissionCount = types.Int64Value(int64(len(permissions)))
 }
 
+// buildEvents turns the events_json attribute into the raw JSON object the API
+// takes, or nil when it is unset (nothing is sent, so nothing is written).
+func buildEvents(v types.String) (json.RawMessage, error) {
+	if v.IsNull() || v.IsUnknown() || v.ValueString() == "" {
+		return nil, nil
+	}
+	var obj map[string]any
+	if err := json.Unmarshal([]byte(v.ValueString()), &obj); err != nil {
+		return nil, fmt.Errorf("events_json must be a JSON object, e.g. jsonencode({ firstSignIn = { setColumns = { new_portaluser = true } } }): %s", err)
+	}
+	return json.RawMessage(v.ValueString()), nil
+}
+
 // diagnosticsSink is a tiny abstraction so Create/Update can share publish logic.
 type diagnosticsSink struct {
-	addError func(summary, detail string)
+	addError   func(summary, detail string)
+	addWarning func(summary, detail string)
 }
 
 func (d *diagnosticsSink) AddError(summary, detail string) {
 	d.addError(summary, detail)
+}
+
+func (d *diagnosticsSink) AddWarning(summary, detail string) {
+	if d.addWarning != nil {
+		d.addWarning(summary, detail)
+	}
 }
 
 func (r *PermissionsSyncResource) Create(ctx context.Context, req resource.CreateRequest, resp *resource.CreateResponse) {
@@ -391,7 +444,7 @@ func (r *PermissionsSyncResource) Create(ctx context.Context, req resource.Creat
 		return
 	}
 
-	r.publish(ctx, &plan, &diagnosticsSink{addError: resp.Diagnostics.AddError})
+	r.publish(ctx, &plan, &diagnosticsSink{addError: resp.Diagnostics.AddError, addWarning: resp.Diagnostics.AddWarning})
 	if resp.Diagnostics.HasError() {
 		return
 	}
@@ -419,7 +472,7 @@ func (r *PermissionsSyncResource) Update(ctx context.Context, req resource.Updat
 		return
 	}
 
-	r.publish(ctx, &plan, &diagnosticsSink{addError: resp.Diagnostics.AddError})
+	r.publish(ctx, &plan, &diagnosticsSink{addError: resp.Diagnostics.AddError, addWarning: resp.Diagnostics.AddWarning})
 	if resp.Diagnostics.HasError() {
 		return
 	}

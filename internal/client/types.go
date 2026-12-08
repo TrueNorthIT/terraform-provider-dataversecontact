@@ -234,6 +234,10 @@ type PublishDefaultsRequest struct {
 	// The portal page an invite batch's link opens, with {token} where the
 	// batch's token goes. Empty is omitted, and batches can't be made.
 	InviteBatchURL string `json:"inviteBatchUrl,omitempty"`
+	// What the API writes to Dataverse when a person first signs in, visits,
+	// registers, joins a company or is turned away (portal events), as the
+	// JSON object the API takes. Nil is omitted, and nothing is written.
+	Events json.RawMessage `json:"events,omitempty"`
 }
 
 // JoinConfig mirrors the API's per-scope self-serve join config. Omitted (nil)
@@ -267,6 +271,9 @@ type AssociatedAccountsQuery struct {
 // PublishDefaultsResponse is the response from PUT /table-manager/defaults.
 type PublishDefaultsResponse struct {
 	Message string `json:"message,omitempty"`
+	// Things the API saved but thinks may not work as meant (portal events
+	// that can write the odd duplicate row, say). Shown as warnings on apply.
+	Warnings []string `json:"warnings,omitempty"`
 }
 
 // --- Scopes Types ---
