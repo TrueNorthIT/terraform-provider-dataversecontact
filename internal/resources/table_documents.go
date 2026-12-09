@@ -118,6 +118,8 @@ var (
 	documentsPermissionPattern = regexp.MustCompile(`^[a-z][a-z0-9_-]*$`)
 	// documentColumnPattern is a SharePoint internal column name (e.g. "IsPublic", "Doc_x0020_Type").
 	documentColumnPattern = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
+	// inListPattern is "in (...)" after a filter's field: the list, brackets included.
+	inListPattern = regexp.MustCompile(`(?is)^in\s*(\(.*)$`)
 	// folderSegmentPattern is one folder name, without characters SharePoint refuses.
 	folderSegmentPattern = regexp.MustCompile(`^[^"*:<>?/\\|#%]+$`)
 )
@@ -137,15 +139,17 @@ var documentBuiltInFields = map[string]string{
 
 var documentColumnTypes = []string{"string", "number", "datetime", "boolean"}
 
-// documentFilterOperators are the API's filter operators by field type.
+// documentFilterOperators are the API's filter operators by field type. `in`
+// (one of a bracketed list, Contact API 2.9.0) isn't offered on folder, which
+// the API compares as a path.
 var documentFilterOperators = map[string][]string{
-	"string":   {"eq", "ne", "contains", "startswith", "endswith"},
-	"number":   {"eq", "ne", "gt", "ge", "lt", "le"},
+	"string":   {"eq", "ne", "contains", "startswith", "endswith", "in"},
+	"number":   {"eq", "ne", "gt", "ge", "lt", "le", "in"},
 	"datetime": {"eq", "ne", "gt", "ge", "lt", "le"},
 	"boolean":  {"eq", "ne"},
 }
 
-var allFilterOperators = []string{"eq", "ne", "gt", "ge", "lt", "le", "contains", "startswith", "endswith"}
+var allFilterOperators = []string{"eq", "ne", "gt", "ge", "lt", "le", "contains", "startswith", "endswith", "in"}
 
 const (
 	maxDocumentColumns = 30
@@ -228,8 +232,9 @@ func documentsBlock() schema.SingleNestedBlock {
 			"filters": schema.ListAttribute{
 				Description: "Restrictions applied to every listing, in the API's filter syntax: one " +
 					"\"field operator value\" per entry (e.g. \"ShowOnPortal eq true\"), all ANDed, naming only " +
-					"document fields and declared columns. Not OData: no and/or, no functions. A caller's own " +
-					"filters narrow them and never widen them. At most 10.",
+					"document fields and declared columns. Not OData: no and/or, no functions. \"field in ('a','b')\" " +
+					"matches any of a list of up to 25 values (text and number fields, not folder; Contact API 2.9.0 " +
+					"or later). A caller's own filters narrow them and never widen them. At most 10.",
 				Optional:    true,
 				ElementType: types.StringType,
 				Validators: []validator.List{
@@ -531,6 +536,9 @@ func validateDocuments(d *DocumentsModel) diag.Diagnostics {
 			diags.AddAttributeError(at, "Invalid documents filter",
 				fmt.Sprintf("%q isn't a document field: declare the column in documents.columns, or use one of "+
 					"id, name, folder, library, isFolder, mimeType, size, createdon, modifiedon.", field))
+		case operator == "in" && field == "folder":
+			diags.AddAttributeError(at, "Invalid documents filter",
+				fmt.Sprintf("'in' doesn't apply to folder; use eq, ne, contains, startswith or endswith (%q).", entry))
 		case typ != "" && !contains(documentFilterOperators[typ], operator):
 			diags.AddAttributeError(at, "Invalid documents filter",
 				fmt.Sprintf("'%s' doesn't apply to %s field %q; use %s.", operator, typ, field,
@@ -698,11 +706,23 @@ func parseDocumentFilter(entry string) (field, operator, problem string) {
 	if strings.HasPrefix(field, "parent.") {
 		return "", "", fmt.Sprintf("%q: a documents filter can only name document fields, not the row's.", entry)
 	}
-	operator, value, ok := strings.Cut(strings.TrimSpace(rest), " ")
+	rest = strings.TrimSpace(rest)
+	// `in` takes a bracketed list, with or without a space before it:
+	// "DocType in ('Invoice','Receipt')". The API parses the list itself.
+	if m := inListPattern.FindStringSubmatch(rest); m != nil {
+		if !strings.HasSuffix(strings.TrimSpace(m[1]), ")") {
+			return "", "", fmt.Sprintf("%q: an 'in' list is bracketed, e.g. \"DocType in ('Invoice','Receipt')\".", entry)
+		}
+		return field, "in", ""
+	}
+	operator, value, ok := strings.Cut(rest, " ")
 	if !ok {
 		return "", "", syntax
 	}
 	operator = strings.ToLower(strings.TrimSpace(operator))
+	if operator == "in" {
+		return "", "", fmt.Sprintf("%q: an 'in' list is bracketed, e.g. \"DocType in ('Invoice','Receipt')\".", entry)
+	}
 	if !contains(allFilterOperators, operator) {
 		return "", "", fmt.Sprintf("%q: unknown operator '%s'; use %s.", entry, operator, strings.Join(allFilterOperators, ", "))
 	}
