@@ -82,7 +82,14 @@ resource "dataversecontact_permissions_sync" "default" {
   #       upsertRow = {
   #         table    = "new_portalidentity"
   #         key      = ["new_externalid", "new_contact"]
-  #         columns  = { new_externalid = "{externalId}", new_contact = "{contact}", new_lastseen = "{now}" }
+  #         columns  = {
+  #           new_externalid = "{externalId}"
+  #           new_contact    = "{contact}"
+  #           new_lastseen   = "{now}"
+  #           # A reference row named by its alternate key (Contact API 2.11.0+),
+  #           # so the same config works in every environment:
+  #           new_issuingsystem = { key = { new_name = "Entra External ID" } }
+  #         }
   #         onCreate = { new_firstseen = "{now}" }
   #       }
   #     }

@@ -269,7 +269,11 @@ func (r *PermissionsSyncResource) Schema(_ context.Context, _ resource.SchemaReq
 					"row each time) and upsertRow ({ table, key, columns, onCreate }: a row found by key, created the " +
 					"first time; no alternate key needed). Values are literals or the event's own: \"{now}\", " +
 					"\"{contact}\", \"{account}\", \"{email}\", \"{externalId}\", \"{issuer}\", \"{scope}\", " +
-					"\"{channel}\", \"{event}\", \"{reason}\", \"{correlationId}\". The API checks the tables and " +
+					"\"{channel}\", \"{event}\", \"{reason}\", \"{correlationId}\". A lookup can also name a fixed " +
+					"row, by its id or, from Contact API 2.11.0, by an alternate key of the table it points at: " +
+					"{ key = { new_name = \"Entra External ID\" } }, which is the same in every environment where a " +
+					"GUID isn't (the table needs an Active alternate key on exactly those columns, and the row must " +
+					"exist, or the apply fails). The API checks the tables and " +
 					"columns against the scope's Dataverse before saving, so one that doesn't exist or doesn't take " +
 					"its value fails the apply, and so does any column that decides who signs in; its warnings show " +
 					"on the apply. Omit to write nothing. Published as `events` in the scope's defaults.json. Needs " +
